@@ -187,7 +187,13 @@ function normalizeCustomSite(store) {
 
     const label = typeof item.label === "string" ? item.label.slice(0, 120) : "";
     if (item.action === "fill" && (item.field === "username" || item.field === "password")) {
-      steps.push({ action: "fill", field: item.field, selector: selector, label: label });
+      steps.push({
+        action: "fill",
+        field: item.field,
+        selector: selector,
+        label: label,
+        simulate: item.simulate === true,
+      });
     } else if (item.action === "click") {
       steps.push({ action: "click", selector: selector, label: label });
     }

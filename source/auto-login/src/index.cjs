@@ -2,6 +2,7 @@
 
 const selectors = require("./selectors.cjs");
 const config = require("./config.cjs");
+const runner = require("./runner.cjs");
 const actions = require("./actions.cjs");
 const ui = require("./ui.cjs");
 
@@ -194,7 +195,7 @@ function autoLoginCustom(cfg) {
     "[Auto Login] 开始执行示教流程，共 " + customSite.steps.length + " 步"
   );
 
-  function run() {
+  async function run() {
     if (index >= customSite.steps.length) {
       console.log("✅ 示教登录流程执行完毕");
       return;
@@ -234,17 +235,17 @@ function autoLoginCustom(cfg) {
 
     if (step.action === "fill") {
       const value = step.field === "username" ? cfg.username : cfg.password;
-      fillInput(element, value);
-      try {
-        if (typeof element.focus === "function") {
-          element.focus({ preventScroll: true });
-        }
-      } catch (error) {
-        /* focus 失败不影响填充 */
+      if (step.simulate) {
+        await runner.simulateType(element, value);
+        console.log(
+          "✅ 已模拟输入" + (step.field === "username" ? "用户名" : "密码")
+        );
+      } else {
+        runner.fillElement(element, value);
+        console.log(
+          "✅ 已填充" + (step.field === "username" ? "用户名" : "密码")
+        );
       }
-      console.log(
-        "✅ 已填充" + (step.field === "username" ? "用户名" : "密码")
-      );
     } else {
       clickElement(element);
       console.log("✅ 已点击：" + step.selector);

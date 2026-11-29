@@ -233,7 +233,8 @@ function stepText(step) {
         ? "填入用户名"
         : "填入密码"
       : "点击控件";
-  return step.label ? base + " · " + step.label : base;
+  const suffix = step.action === "fill" && step.simulate ? "（模拟输入）" : "";
+  return (step.label ? base + " · " + step.label : base) + suffix;
 }
 
 function startPicker(options) {
@@ -474,9 +475,21 @@ function pickElement(element) {
   const label = describeElement(element);
 
   if (actionKey === "fill:username") {
-    state.steps.push({ action: "fill", field: "username", selector: selector, label: label });
+    state.steps.push({
+      action: "fill",
+      field: "username",
+      selector: selector,
+      label: label,
+      simulate: false,
+    });
   } else if (actionKey === "fill:password") {
-    state.steps.push({ action: "fill", field: "password", selector: selector, label: label });
+    state.steps.push({
+      action: "fill",
+      field: "password",
+      selector: selector,
+      label: label,
+      simulate: false,
+    });
   } else {
     state.steps.push({ action: "click", selector: selector, label: label });
   }
@@ -608,6 +621,9 @@ function renderEditor() {
       "  </label>",
       '  <span class="al-pick-step-no">' + (index + 1) + "</span>",
       '  <span class="al-pick-step-text">' + escapeHtml(stepText(step)) + "</span>",
+      step.action === "fill"
+        ? '  <label class="al-pick-simulate" title="启用后先点击聚焦，再逐字符模拟键盘输入"><input type="checkbox" class="al-pick-simulate-check" data-index="' + index + '"' + (step.simulate ? " checked" : "") + " /> 模拟输入</label>"
+        : "",
       '  <span class="al-pick-step-ops">',
       '    <button type="button" class="al-pick-step-op is-run" data-act="run-to" data-index="' + index + '" title="执行到此步">▶</button>',
       '    <button type="button" class="al-pick-step-op" data-act="up" data-index="' + index + '" title="上移">↑</button>',
@@ -624,7 +640,7 @@ function renderEditor() {
     '  <span class="al-pick-step">已添加 ' + state.steps.length + " 步</span>",
     "</div>",
     '<div class="al-pick-title">组合登录步骤</div>',
-    '<div class="al-pick-text">按顺序添加操作。需要选择元素的步骤会先切换到页面拾取；「等待」用于密码框延迟出现等动态加载场景。勾选步骤可「执行选中步骤」，或点 ▶ 执行到该步，用于进入登录后的页面继续示教。</div>',
+    '<div class="al-pick-text">按顺序添加操作。需要选择元素的步骤会先切换到页面拾取；「等待」用于密码框延迟出现等动态加载场景。勾选步骤可「执行选中步骤」，或点 ▶ 执行到该步，用于进入登录后的页面继续示教。「填入用户名 / 密码」步骤可勾选「模拟输入」：先点击聚焦，再逐字符模拟键盘输入，适合依赖真实 input / change 事件的站点。</div>',
     '<ul class="al-pick-steps">',
     stepItems.length
       ? stepItems.join("")
@@ -695,6 +711,21 @@ function bindBarButtons() {
       event.preventDefault();
       event.stopPropagation();
       handleAction(button.getAttribute("data-act"), Number(button.getAttribute("data-index")));
+    });
+  });
+
+  state.bar.querySelectorAll(".al-pick-simulate-check").forEach(function (input) {
+    input.addEventListener("change", function () {
+      const index = Number(input.getAttribute("data-index"));
+      const step = state.steps[index];
+      if (!step || step.action !== "fill") {
+        return;
+      }
+      step.simulate = input.checked;
+      const texts = state.bar.querySelectorAll(".al-pick-step-text");
+      if (texts[index]) {
+        texts[index].textContent = stepText(step);
+      }
     });
   });
 

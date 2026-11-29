@@ -114,9 +114,38 @@ function sendKeyCombo(combo) {
   return true;
 }
 
-function fillElement(element, value) {
+function setNativeValue(element, value) {
+  try {
+    const prototype = Object.getPrototypeOf(element);
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
+    if (descriptor && typeof descriptor.set === "function") {
+      descriptor.set.call(element, value);
+      return;
+    }
+  } catch (error) {
+    /* 回退到直接赋值 */
+  }
   element.value = value;
-  element.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function dispatchInputEvent(element, text) {
+  try {
+    element.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        cancelable: false,
+        inputType: "insertText",
+        data: text,
+      })
+    );
+  } catch (error) {
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+
+function fillElement(element, value) {
+  setNativeValue(element, value);
+  dispatchInputEvent(element, value);
   element.dispatchEvent(new Event("change", { bubbles: true }));
   try {
     if (typeof element.focus === "function") {
@@ -125,6 +154,72 @@ function fillElement(element, value) {
   } catch (error) {
     /* focus 失败不影响填充 */
   }
+}
+
+/**
+ * 模拟真实键盘输入：先点击聚焦，再逐字符发送键盘事件并更新内容，
+ * 让依赖 input / change / keydown 的站点（React、Vue 等）能感知到输入。
+ */
+async function simulateType(element, value) {
+  const text = String(value === null || value === undefined ? "" : value);
+
+  try {
+    if (typeof element.click === "function") {
+      element.click();
+    }
+  } catch (error) {
+    /* 点击失败不影响后续输入 */
+  }
+
+  try {
+    if (typeof element.focus === "function") {
+      element.focus({ preventScroll: true });
+    }
+  } catch (error) {
+    /* focus 失败不影响后续输入 */
+  }
+
+  setNativeValue(element, "");
+  dispatchInputEvent(element, "");
+
+  let current = "";
+  const chars = Array.from(text);
+
+  for (let index = 0; index < chars.length; index++) {
+    const char = chars[index];
+    current += char;
+
+    try {
+      element.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: char,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    } catch (error) {
+      /* 键盘事件失败不影响赋值 */
+    }
+
+    setNativeValue(element, current);
+    dispatchInputEvent(element, char);
+
+    try {
+      element.dispatchEvent(
+        new KeyboardEvent("keyup", {
+          key: char,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    } catch (error) {
+      /* 键盘事件失败不影响赋值 */
+    }
+
+    await sleep(15);
+  }
+
+  element.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function clickElement(element) {
@@ -192,7 +287,12 @@ async function runSteps(steps, credentials, handlers) {
     }
 
     if (step.action === "fill") {
-      fillElement(element, step.field === "password" ? password : username);
+      const value = step.field === "password" ? password : username;
+      if (step.simulate) {
+        await simulateType(element, value);
+      } else {
+        fillElement(element, value);
+      }
     } else if (step.action === "click") {
       clickElement(element);
     }
@@ -207,4 +307,6 @@ module.exports = {
   runSteps,
   parseKeyCombo,
   sendKeyCombo,
+  fillElement,
+  simulateType,
 };

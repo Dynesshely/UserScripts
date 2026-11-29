@@ -138,6 +138,8 @@ const STYLE_TEXT = [
   ".al-pick-step-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; }",
   ".al-pick-step-check-wrap { display: flex; align-items: center; flex: none; }",
   ".al-pick-step-check { width: 14px; height: 14px; accent-color: #2563eb; cursor: pointer; }",
+  ".al-pick-simulate { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: #64748b; cursor: pointer; }",
+  ".al-pick-simulate input { width: 13px; height: 13px; accent-color: #2563eb; cursor: pointer; }",
   ".al-pick-step-op.is-run { color: #2563eb; }",
   ".al-pick-step-no { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #e0e7ff; color: #2563eb; font-size: 11px; font-weight: 700; flex: none; }",
   ".al-pick-step-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }",
