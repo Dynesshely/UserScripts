@@ -1,6 +1,7 @@
 "use strict";
 
 const config = require("./config.cjs");
+const runner = require("./runner.cjs");
 
 /**
  * 示教拾取器（动作序列编辑器）
@@ -240,6 +241,8 @@ function startPicker(options) {
     return;
   }
 
+  const initialSteps = Array.isArray(options.initialSteps) ? options.initialSteps : [];
+
   state = {
     hostEl: options.hostEl,
     shadowRoot: options.shadowRoot,
@@ -248,7 +251,13 @@ function startPicker(options) {
     onCancel: options.onCancel,
     mode: "edit",
     pickingAction: null,
-    steps: [],
+    steps: initialSteps.map(function (step) {
+      return Object.assign({}, step);
+    }),
+    selectedSteps: new Set(),
+    credentials: options.credentials || {},
+    running: false,
+    executingIndex: -1,
     waitSeconds: 1,
     root: null,
     hole: null,
@@ -485,12 +494,104 @@ function setStatus(message, isError) {
   }
 }
 
+function credentialError(steps) {
+  const needUsername = steps.some(function (step) {
+    return step.action === "fill" && step.field === "username";
+  });
+  const needPassword = steps.some(function (step) {
+    return step.action === "fill" && step.field === "password";
+  });
+  const credentials = state.credentials || {};
+  if (needUsername && !credentials.username) {
+    return "执行前请先在配置面板填写用户名。";
+  }
+  if (needPassword && !credentials.password) {
+    return "执行前请先在配置面板填写密码。";
+  }
+  return "";
+}
+
+function updateRunningStatus() {
+  if (!state || !state.bar) {
+    return;
+  }
+  const text = state.bar.querySelector(".al-pick-text");
+  if (text) {
+    const total = state.executingTotal || 0;
+    const current = state.executingIndex + 1;
+    text.textContent = "正在执行第 " + current + " / " + total + " 步…";
+  }
+}
+
+function renderExecuting() {
+  state.bar.innerHTML = [
+    '<div class="al-pick-head">',
+    '  <span class="al-pick-badge">示教模式</span>',
+    '  <span class="al-pick-step">执行中</span>',
+    "</div>",
+    '<div class="al-pick-title">正在执行步骤…</div>',
+    '<div class="al-pick-text">页面会按顺序执行你选择的步骤；执行完成后可以继续添加新的步骤。</div>',
+  ].join("");
+}
+
+function executeSteps(list) {
+  if (!state || state.running) {
+    return;
+  }
+  if (!list.length) {
+    setStatus("没有可执行的步骤。", true);
+    return;
+  }
+  const errorText = credentialError(list);
+  if (errorText) {
+    setStatus(errorText, true);
+    return;
+  }
+
+  state.running = true;
+  state.mode = "executing";
+  state.executingIndex = -1;
+  state.executingTotal = list.length;
+  render();
+
+  runner
+    .runSteps(list, state.credentials, {
+      onStep: function (index) {
+        if (!state) {
+          return;
+        }
+        state.executingIndex = index;
+        updateRunningStatus();
+      },
+    })
+    .then(function () {
+      if (!state) {
+        return;
+      }
+      state.running = false;
+      state.mode = "edit";
+      render();
+      setStatus("已执行 " + list.length + " 步，可以继续在页面上添加新的步骤。");
+    })
+    .catch(function (error) {
+      if (!state) {
+        return;
+      }
+      state.running = false;
+      state.mode = "edit";
+      render();
+      setStatus(error && error.message ? error.message : "执行步骤时出错。", true);
+    });
+}
+
 function render() {
   if (!state) {
     return;
   }
   if (state.mode === "picking") {
     renderPicking();
+  } else if (state.mode === "executing") {
+    renderExecuting();
   } else {
     renderEditor();
   }
@@ -502,9 +603,13 @@ function renderEditor() {
   const stepItems = state.steps.map(function (step, index) {
     return [
       '<li class="al-pick-step-item">',
+      '  <label class="al-pick-step-check-wrap" title="勾选后可执行这一步">',
+      '    <input type="checkbox" class="al-pick-step-check" data-index="' + index + '"' + (state.selectedSteps.has(step) ? " checked" : "") + " />",
+      "  </label>",
       '  <span class="al-pick-step-no">' + (index + 1) + "</span>",
       '  <span class="al-pick-step-text">' + escapeHtml(stepText(step)) + "</span>",
       '  <span class="al-pick-step-ops">',
+      '    <button type="button" class="al-pick-step-op is-run" data-act="run-to" data-index="' + index + '" title="执行到此步">▶</button>',
       '    <button type="button" class="al-pick-step-op" data-act="up" data-index="' + index + '" title="上移">↑</button>',
       '    <button type="button" class="al-pick-step-op" data-act="down" data-index="' + index + '" title="下移">↓</button>',
       '    <button type="button" class="al-pick-step-op is-danger" data-act="del" data-index="' + index + '" title="删除">×</button>',
@@ -519,7 +624,7 @@ function renderEditor() {
     '  <span class="al-pick-step">已添加 ' + state.steps.length + " 步</span>",
     "</div>",
     '<div class="al-pick-title">组合登录步骤</div>',
-    '<div class="al-pick-text">按顺序添加操作。需要选择元素的步骤会先切换到页面拾取；「等待」用于密码框延迟出现等动态加载场景。</div>',
+    '<div class="al-pick-text">按顺序添加操作。需要选择元素的步骤会先切换到页面拾取；「等待」用于密码框延迟出现等动态加载场景。勾选步骤可「执行选中步骤」，或点 ▶ 执行到该步，用于进入登录后的页面继续示教。</div>',
     '<ul class="al-pick-steps">',
     stepItems.length
       ? stepItems.join("")
@@ -550,6 +655,10 @@ function renderEditor() {
     "  </span>",
     '  <button type="button" class="al-btn al-btn-primary" data-act="add-press">添加</button>',
     '  <button type="button" class="al-btn al-btn-ghost" data-act="cancel-press">取消</button>',
+    "</div>",
+    '<div class="al-pick-actions">',
+    '  <button type="button" class="al-btn al-btn-secondary" data-act="run-selected">执行选中步骤</button>',
+    '  <button type="button" class="al-btn al-btn-secondary" data-act="run-all">执行全部</button>',
     "</div>",
     '<div class="al-pick-actions">',
     '  <button type="button" class="al-btn al-btn-primary" data-act="save">保存示教结果</button>',
@@ -586,6 +695,21 @@ function bindBarButtons() {
       event.preventDefault();
       event.stopPropagation();
       handleAction(button.getAttribute("data-act"), Number(button.getAttribute("data-index")));
+    });
+  });
+
+  state.bar.querySelectorAll(".al-pick-step-check").forEach(function (input) {
+    input.addEventListener("change", function () {
+      const index = Number(input.getAttribute("data-index"));
+      const step = state.steps[index];
+      if (!step) {
+        return;
+      }
+      if (input.checked) {
+        state.selectedSteps.add(step);
+      } else {
+        state.selectedSteps.delete(step);
+      }
     });
   });
 
@@ -701,6 +825,27 @@ function handleAction(action, index) {
     render();
     return;
   }
+  if (action === "run-to") {
+    if (index >= 0 && index < state.steps.length) {
+      executeSteps(state.steps.slice(0, index + 1));
+    }
+    return;
+  }
+  if (action === "run-all") {
+    executeSteps(state.steps.slice());
+    return;
+  }
+  if (action === "run-selected") {
+    const selected = state.steps.filter(function (step) {
+      return state.selectedSteps.has(step);
+    });
+    if (!selected.length) {
+      setStatus("请先勾选要执行的步骤。", true);
+      return;
+    }
+    executeSteps(selected);
+    return;
+  }
   if (action === "cancel-pick") {
     state.mode = "edit";
     state.pickingAction = null;
@@ -729,7 +874,7 @@ function save() {
 
   if (!store) {
     setStatus(
-      "步骤不完整：至少需要「填入用户名」「填入密码」「点击控件」各一步。",
+      "步骤不完整：至少需要 1 个填写步骤（用户名或密码），以及「点击控件」或「发送按键」中的至少一个。",
       true
     );
     return;

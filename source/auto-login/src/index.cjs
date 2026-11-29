@@ -437,11 +437,10 @@ function bootstrap() {
     return;
   }
 
-  if (
-    !current.username ||
-    current.username === config.FIELD_DEFAULTS.username ||
-    !current.password
-  ) {
+  const hasUsername =
+    Boolean(current.username) &&
+    current.username !== config.FIELD_DEFAULTS.username;
+  if (!hasUsername && !current.password) {
     console.log("🟡 尚未配置账号，点击页面右下角按钮或菜单项进行设置");
     return;
   }

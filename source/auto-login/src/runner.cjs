@@ -1,0 +1,210 @@
+"use strict";
+
+/**
+ * 示教步骤执行器（供拾取器「执行选中步骤」使用）
+ *
+ * 与 index.cjs 的登录回放逻辑类似，但独立实现：
+ *   - fill：填充用户名 / 密码并触发 input / change，然后聚焦
+ *   - click：点击目标元素
+ *   - press：向当前焦点发送按键 / 组合键
+ *   - wait：等待指定毫秒
+ */
+
+const KEY_CODES = {
+  Enter: 13,
+  NumpadEnter: 13,
+  Tab: 9,
+  Escape: 27,
+  Esc: 27,
+  Space: 32,
+  Backspace: 8,
+  Delete: 46,
+  ArrowUp: 38,
+  ArrowDown: 40,
+  ArrowLeft: 37,
+  ArrowRight: 39,
+  Home: 36,
+  End: 35,
+  PageUp: 33,
+  PageDown: 34,
+};
+
+function sleep(ms) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, ms);
+  });
+}
+
+function parseKeyCombo(combo) {
+  const parts = String(combo || "")
+    .split("+")
+    .map(function (part) {
+      return part.trim();
+    })
+    .filter(Boolean);
+
+  const init = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  let key = "";
+
+  parts.forEach(function (part) {
+    const lower = part.toLowerCase();
+    if (lower === "ctrl" || lower === "control") {
+      init.ctrlKey = true;
+    } else if (lower === "alt" || lower === "option") {
+      init.altKey = true;
+    } else if (lower === "shift") {
+      init.shiftKey = true;
+    } else if (
+      lower === "meta" ||
+      lower === "cmd" ||
+      lower === "command" ||
+      lower === "win"
+    ) {
+      init.metaKey = true;
+    } else if (!key) {
+      key = part;
+    }
+  });
+
+  return { key: key, init: init };
+}
+
+function sendKeyCombo(combo) {
+  const parsed = parseKeyCombo(combo);
+  if (!parsed.key) {
+    return false;
+  }
+
+  const key = parsed.key;
+  const keyCode = KEY_CODES[key] !== undefined ? KEY_CODES[key] : key.charCodeAt(0);
+  const target = document.activeElement || document.body;
+  const init = Object.assign({}, parsed.init, {
+    key: key,
+    code: key.length === 1 ? "Key" + key.toUpperCase() : key,
+    keyCode: keyCode,
+    which: keyCode,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+
+  target.dispatchEvent(new KeyboardEvent("keydown", init));
+  target.dispatchEvent(new KeyboardEvent("keyup", init));
+
+  if (key === "Enter" || key === "NumpadEnter") {
+    const form =
+      (target.closest && target.closest("form")) ||
+      document.querySelector("form");
+    if (form) {
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        const submit = form.querySelector(
+          'button[type="submit"], input[type="submit"]'
+        );
+        if (submit) {
+          submit.click();
+        }
+      }
+    } else {
+      document.dispatchEvent(new KeyboardEvent("keydown", init));
+    }
+  }
+
+  return true;
+}
+
+function fillElement(element, value) {
+  element.value = value;
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+  try {
+    if (typeof element.focus === "function") {
+      element.focus({ preventScroll: true });
+    }
+  } catch (error) {
+    /* focus 失败不影响填充 */
+  }
+}
+
+function clickElement(element) {
+  const target =
+    (element.closest && element.closest("button, [role='button'], a")) ||
+    element;
+  target.click();
+}
+
+function waitForElement(selector, timeoutMs) {
+  return new Promise(function (resolve) {
+    const startedAt = Date.now();
+    function poll() {
+      const element = document.querySelector(selector);
+      if (element) {
+        resolve(element);
+        return;
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        resolve(null);
+        return;
+      }
+      setTimeout(poll, 300);
+    }
+    poll();
+  });
+}
+
+/**
+ * 按顺序执行步骤。
+ * @param {Array} steps 动作序列
+ * @param {{username: string, password: string}} credentials 填充用的账号密码
+ * @param {{onStep?: function(number, object), onError?: function(number, object, Error), stepTimeout?: number}} handlers
+ */
+async function runSteps(steps, credentials, handlers) {
+  const options = handlers || {};
+  const stepTimeout = options.stepTimeout || 15000;
+  const username = credentials && credentials.username ? credentials.username : "";
+  const password = credentials && credentials.password ? credentials.password : "";
+
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    if (options.onStep) {
+      options.onStep(index, step);
+    }
+
+    if (step.action === "wait") {
+      await sleep(typeof step.ms === "number" ? step.ms : 1000);
+      continue;
+    }
+
+    if (step.action === "press") {
+      sendKeyCombo(step.key);
+      await sleep(400);
+      continue;
+    }
+
+    const element = await waitForElement(step.selector, stepTimeout);
+    if (!element) {
+      const error = new Error("未找到元素：" + step.selector);
+      if (options.onError) {
+        options.onError(index, step, error);
+      }
+      throw error;
+    }
+
+    if (step.action === "fill") {
+      fillElement(element, step.field === "password" ? password : username);
+    } else if (step.action === "click") {
+      clickElement(element);
+    }
+
+    await sleep(400);
+  }
+
+  return true;
+}
+
+module.exports = {
+  runSteps,
+  parseKeyCombo,
+  sendKeyCombo,
+};

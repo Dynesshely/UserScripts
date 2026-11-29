@@ -103,8 +103,8 @@ function normalize(stored) {
   const entrance =
     typeof source.site_entrance === "string" ? source.site_entrance : "";
 
-  const configured =
-    username !== "" && username !== FIELD_DEFAULTS.username && password !== "";
+  const hasUsername = username !== "" && username !== FIELD_DEFAULTS.username;
+  const configured = hasUsername || password !== "";
   const enabled =
     typeof source.site_enabled === "boolean"
       ? source.site_enabled
@@ -148,7 +148,8 @@ function clearConfig(hostname) {
 
 /**
  * 校验示教得到的动作序列
- * 至少需要“填写用户名 + 填写密码”，以及“点击控件”或“发送按键”中的至少一个提交动作。
+ * 至少需要 1 个填写步骤（用户名或密码，二者不必同时存在），
+ * 以及“点击控件”或“发送按键”中的至少一个提交动作。
  */
 function normalizeCustomSite(store) {
   const source = store && typeof store === "object" ? store : {};
@@ -192,17 +193,14 @@ function normalizeCustomSite(store) {
     }
   });
 
-  const hasUsername = steps.some(function (item) {
-    return item.action === "fill" && item.field === "username";
-  });
-  const hasPassword = steps.some(function (item) {
-    return item.action === "fill" && item.field === "password";
+  const hasFill = steps.some(function (item) {
+    return item.action === "fill";
   });
   const hasSubmit = steps.some(function (item) {
     return item.action === "click" || item.action === "press";
   });
 
-  if (!hasUsername || !hasPassword || !hasSubmit) {
+  if (!hasFill || !hasSubmit) {
     return null;
   }
 

@@ -136,6 +136,9 @@ const STYLE_TEXT = [
   ".al-pick-steps { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; max-height: 170px; overflow: auto; }",
   ".al-pick-steps-empty { padding: 10px 2px; font-size: 12px; color: #94a3b8; }",
   ".al-pick-step-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; }",
+  ".al-pick-step-check-wrap { display: flex; align-items: center; flex: none; }",
+  ".al-pick-step-check { width: 14px; height: 14px; accent-color: #2563eb; cursor: pointer; }",
+  ".al-pick-step-op.is-run { color: #2563eb; }",
   ".al-pick-step-no { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #e0e7ff; color: #2563eb; font-size: 11px; font-weight: 700; flex: none; }",
   ".al-pick-step-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }",
   ".al-pick-step-ops { display: flex; align-items: center; gap: 2px; flex: none; }",
@@ -549,8 +552,10 @@ function refreshSteps() {
   const el = cachedElements();
   const draft = currentDraft();
 
+  const hasUsername =
+    draft.username !== "" && draft.username !== config.FIELD_DEFAULTS.username;
   const done = [
-    draft.username !== "" && draft.username !== config.FIELD_DEFAULTS.username,
+    hasUsername || draft.password !== "",
     draft.site_type !== "",
     draft.terms_accepted,
     false,
@@ -581,7 +586,7 @@ function refreshSteps() {
   });
 
   const hints = [
-    "第 1 步：填写该站点的用户名，保存后会与密码一起保存在本机。",
+    "第 1 步：填写该站点的用户名和/或密码（某些站点只需要其中一项），保存后会保存在本机。",
     "第 2 步：确认站点类型，脚本会按对应站点的登录表单选择器自动填充。",
     "第 3 步：勾选同意说明，账号密码只会保存在本机浏览器存储中。",
     "第 4 步：点击「保存配置」，配置完成后即可自动登录。",
@@ -618,13 +623,14 @@ function savePanel() {
   const draft = currentDraft();
   let hasError = false;
 
-  if (draft.username === "" || draft.username === config.FIELD_DEFAULTS.username) {
-    setInvalid("username", true);
-    hasError = true;
-  }
+  const hasUsername =
+    draft.username !== "" && draft.username !== config.FIELD_DEFAULTS.username;
+  const hasPassword = draft.password !== "";
 
-  if (draft.password === "") {
-    setInvalid("password", true);
+  setInvalid("username", !hasUsername);
+  setInvalid("password", !hasPassword);
+
+  if (!hasUsername && !hasPassword) {
     hasError = true;
   }
 
@@ -634,7 +640,7 @@ function savePanel() {
   }
 
   if (hasError) {
-    el.hint.textContent = "请先补全带红色标记的必填项。";
+    el.hint.textContent = "用户名和密码至少填写一项，并勾选使用说明。";
     el.hint.className = "al-hint is-error";
     showToast("还有必填项未完成");
     return;
@@ -674,8 +680,7 @@ function applyConfigToPanel(cfg) {
   el.entrance.value = cfg.site_entrance || "";
 
   const configured = Boolean(
-    cfg.username &&
-      cfg.username !== config.FIELD_DEFAULTS.username &&
+    (cfg.username && cfg.username !== config.FIELD_DEFAULTS.username) ||
       cfg.password
   );
   // 首次配置时默认勾选启用，避免用户填完账号却忘记打开开关
@@ -730,11 +735,9 @@ function closePanel() {
 }
 
 function updateFabVisibility(cfg) {
-  const incomplete =
-    !cfg.terms_accepted ||
-    !cfg.username ||
-    cfg.username === config.FIELD_DEFAULTS.username ||
-    !cfg.password;
+  const hasUsername =
+    Boolean(cfg.username) && cfg.username !== config.FIELD_DEFAULTS.username;
+  const incomplete = !cfg.terms_accepted || (!hasUsername && !cfg.password);
 
   if (!incomplete) {
     if (fabEl) {
@@ -777,10 +780,18 @@ function startInstruct() {
     layerEl.hidden = true;
   }
 
+  const saved = config.loadCustomSite(currentHostname);
+  const el = cachedElements();
+
   picker.startPicker({
     hostEl: hostEl,
     shadowRoot: shadowRoot,
     hostname: currentHostname,
+    initialSteps: saved ? saved.steps : [],
+    credentials: {
+      username: el.username ? el.username.value.trim() : "",
+      password: el.password ? el.password.value : "",
+    },
     onDone: function () {
       if (layerEl) {
         layerEl.hidden = false;
