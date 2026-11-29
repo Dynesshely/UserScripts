@@ -34,6 +34,7 @@ const ACTIONS = {
   FILL_USERNAME: "fill:username",
   FILL_PASSWORD: "fill:password",
   CLICK: "click",
+  PRESS: "press",
 };
 
 function storageKey(hostname) {
@@ -147,7 +148,7 @@ function clearConfig(hostname) {
 
 /**
  * 校验示教得到的动作序列
- * 至少需要“填写用户名 + 填写密码 + 点击登录”三类动作。
+ * 至少需要“填写用户名 + 填写密码”，以及“点击控件”或“发送按键”中的至少一个提交动作。
  */
 function normalizeCustomSite(store) {
   const source = store && typeof store === "object" ? store : {};
@@ -166,6 +167,14 @@ function normalizeCustomSite(store) {
           action: "wait",
           ms: Math.min(Math.round(ms), 60000),
         });
+      }
+      return;
+    }
+
+    if (item.action === "press") {
+      const key = typeof item.key === "string" ? item.key.trim().slice(0, 60) : "";
+      if (key) {
+        steps.push({ action: "press", key: key });
       }
       return;
     }
@@ -189,11 +198,11 @@ function normalizeCustomSite(store) {
   const hasPassword = steps.some(function (item) {
     return item.action === "fill" && item.field === "password";
   });
-  const hasClick = steps.some(function (item) {
-    return item.action === "click";
+  const hasSubmit = steps.some(function (item) {
+    return item.action === "click" || item.action === "press";
   });
 
-  if (!hasUsername || !hasPassword || !hasClick) {
+  if (!hasUsername || !hasPassword || !hasSubmit) {
     return null;
   }
 
@@ -231,6 +240,7 @@ module.exports = {
   loadConfig,
   saveConfig,
   clearConfig,
+  normalizeCustomSite,
   loadCustomSite,
   saveCustomSite,
   clearCustomSite,

@@ -71,6 +71,108 @@ function clickElement(element) {
   target.click();
 }
 
+const KEY_CODES = {
+  Enter: 13,
+  NumpadEnter: 13,
+  Tab: 9,
+  Escape: 27,
+  Esc: 27,
+  Space: 32,
+  Backspace: 8,
+  Delete: 46,
+  ArrowUp: 38,
+  ArrowDown: 40,
+  ArrowLeft: 37,
+  ArrowRight: 39,
+  Home: 36,
+  End: 35,
+  PageUp: 33,
+  PageDown: 34,
+};
+
+function parseKeyCombo(combo) {
+  const parts = String(combo || "")
+    .split("+")
+    .map(function (part) {
+      return part.trim();
+    })
+    .filter(Boolean);
+
+  const init = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  let key = "";
+
+  parts.forEach(function (part) {
+    const lower = part.toLowerCase();
+    if (lower === "ctrl" || lower === "control") {
+      init.ctrlKey = true;
+    } else if (lower === "alt" || lower === "option") {
+      init.altKey = true;
+    } else if (lower === "shift") {
+      init.shiftKey = true;
+    } else if (
+      lower === "meta" ||
+      lower === "cmd" ||
+      lower === "command" ||
+      lower === "win"
+    ) {
+      init.metaKey = true;
+    } else if (!key) {
+      key = part;
+    }
+  });
+
+  return { key: key, init: init };
+}
+
+/**
+ * 在焦点元素上发送按键（可带修饰键组合）。
+ * Enter 时额外尝试提交所在表单，兼容监听了 keydown / submit 的登录页。
+ */
+function sendKeyCombo(combo) {
+  const parsed = parseKeyCombo(combo);
+  if (!parsed.key) {
+    return false;
+  }
+
+  const key = parsed.key;
+  const keyCode = KEY_CODES[key] !== undefined ? KEY_CODES[key] : key.charCodeAt(0);
+  const target = document.activeElement || document.body;
+  const init = Object.assign({}, parsed.init, {
+    key: key,
+    code: key.length === 1 ? "Key" + key.toUpperCase() : key,
+    keyCode: keyCode,
+    which: keyCode,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+
+  target.dispatchEvent(new KeyboardEvent("keydown", init));
+  target.dispatchEvent(new KeyboardEvent("keyup", init));
+
+  if (key === "Enter" || key === "NumpadEnter") {
+    const form =
+      (target.closest && target.closest("form")) ||
+      document.querySelector("form");
+    if (form) {
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        const submit = form.querySelector(
+          'button[type="submit"], input[type="submit"]'
+        );
+        if (submit) {
+          submit.click();
+        }
+      }
+    } else {
+      document.dispatchEvent(new KeyboardEvent("keydown", init));
+    }
+  }
+
+  return true;
+}
+
 /**
  * 回放示教得到的自定义登录流程
  * 支持“先填用户名，点击下一步，等密码框出现后再填密码”的两步式站点。
@@ -105,6 +207,15 @@ function autoLoginCustom(cfg) {
 
     const step = customSite.steps[index];
 
+    if (step.action === "press") {
+      sendKeyCombo(step.key);
+      console.log("⌨️ 已发送按键：" + step.key);
+      index += 1;
+      stepStartedAt = Date.now();
+      setTimeout(run, 400);
+      return;
+    }
+
     if (step.action === "wait") {
       const waitMs = typeof step.ms === "number" ? step.ms : 1000;
       console.log("⏳ 等待 " + waitMs + " 毫秒");
@@ -124,6 +235,13 @@ function autoLoginCustom(cfg) {
     if (step.action === "fill") {
       const value = step.field === "username" ? cfg.username : cfg.password;
       fillInput(element, value);
+      try {
+        if (typeof element.focus === "function") {
+          element.focus({ preventScroll: true });
+        }
+      } catch (error) {
+        /* focus 失败不影响填充 */
+      }
       console.log(
         "✅ 已填充" + (step.field === "username" ? "用户名" : "密码")
       );

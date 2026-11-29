@@ -19,7 +19,58 @@ const ACTION_DEFS = {
   "fill:password": { label: "填入密码", needsElement: true },
   click: { label: "点击控件", needsElement: true },
   wait: { label: "等待一定时间", needsElement: false },
+  press: { label: "发送按键", needsElement: false },
 };
+
+const MODIFIER_ALIASES = {
+  ctrl: "Ctrl",
+  control: "Ctrl",
+  alt: "Alt",
+  option: "Alt",
+  shift: "Shift",
+  meta: "Meta",
+  cmd: "Meta",
+  command: "Meta",
+  win: "Meta",
+};
+
+/**
+ * 把用户输入的按键串规范化为 "Ctrl+Shift+Enter" 形式。
+ * 支持单键（Enter / Tab / Escape / 字母）与组合键（Ctrl+Enter 等）。
+ */
+function normalizeKeyCombo(value) {
+  const parts = String(value || "")
+    .split("+")
+    .map(function (part) {
+      return part.trim();
+    })
+    .filter(Boolean);
+
+  const modifiers = [];
+  let key = "";
+
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
+    const alias = MODIFIER_ALIASES[part.toLowerCase()];
+    if (alias) {
+      if (modifiers.indexOf(alias) < 0) {
+        modifiers.push(alias);
+      }
+    } else if (!key) {
+      key = part;
+    }
+  }
+
+  if (!key) {
+    return "";
+  }
+
+  const normalizedKey =
+    key.length === 1
+      ? key.toUpperCase()
+      : key.charAt(0).toUpperCase() + key.slice(1).toLowerCase();
+  return modifiers.concat(normalizedKey).join("+");
+}
 
 let state = null;
 
@@ -172,6 +223,9 @@ function stepText(step) {
   if (step.action === "wait") {
     return "等待 " + (step.ms / 1000) + " 秒";
   }
+  if (step.action === "press") {
+    return "发送按键 · " + step.key;
+  }
   const base =
     step.action === "fill"
       ? step.field === "username"
@@ -236,18 +290,52 @@ function bindListeners() {
     handleClick(event);
   };
   const onKey = function (event) {
-    if (!state || event.key !== "Escape") {
+    if (!state) {
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (state.mode === "picking") {
+        state.mode = "edit";
+        state.pickingAction = null;
+        render();
+      } else {
+        cancel();
+      }
+      return;
+    }
+
+    // 拾取模式下用快捷键直接拾取当前悬停元素（不触发页面点击）
+    if (
+      state.mode === "picking" &&
+      event.altKey &&
+      event.shiftKey &&
+      (event.code === "KeyP" || event.key === "P" || event.key === "p")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = currentHoverTarget();
+      if (target) {
+        pickElement(target);
+      } else {
+        setStatus("请先把鼠标移到页面上的目标元素上，再按 Alt+Shift+P。", true);
+      }
+    }
+  };
+
+  // 拾取模式下拦截所有按下/抬起事件，避免控件在 mousedown / pointerdown 阶段就先触发动作
+  const onBlock = function (event) {
+    if (!state || state.mode !== "picking") {
+      return;
+    }
+    if (isOwnUi(event)) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
-    if (state.mode === "picking") {
-      state.mode = "edit";
-      state.pickingAction = null;
-      render();
-    } else {
-      cancel();
-    }
+    event.stopImmediatePropagation();
   };
   const onScroll = function () {
     if (state && state.mode === "picking") {
@@ -256,6 +344,10 @@ function bindListeners() {
   };
 
   document.addEventListener("mousemove", onMove, true);
+  document.addEventListener("mousedown", onBlock, true);
+  document.addEventListener("mouseup", onBlock, true);
+  document.addEventListener("pointerdown", onBlock, true);
+  document.addEventListener("pointerup", onBlock, true);
   document.addEventListener("click", onClick, true);
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("scroll", onScroll, true);
@@ -264,6 +356,18 @@ function bindListeners() {
   state.listeners.push(
     function () {
       document.removeEventListener("mousemove", onMove, true);
+    },
+    function () {
+      document.removeEventListener("mousedown", onBlock, true);
+    },
+    function () {
+      document.removeEventListener("mouseup", onBlock, true);
+    },
+    function () {
+      document.removeEventListener("pointerdown", onBlock, true);
+    },
+    function () {
+      document.removeEventListener("pointerup", onBlock, true);
     },
     function () {
       document.removeEventListener("click", onClick, true);
@@ -425,6 +529,7 @@ function renderEditor() {
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-username">填入用户名</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-password">填入密码</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-click">点击控件</button>',
+    '  <button type="button" class="al-btn al-btn-secondary" data-act="press">发送按键</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="wait">等待</button>',
     "</div>",
     '<div class="al-pick-wait-row" hidden>',
@@ -433,6 +538,18 @@ function renderEditor() {
     "  <span>秒</span>",
     '  <button type="button" class="al-btn al-btn-primary" data-act="add-wait">添加</button>',
     '  <button type="button" class="al-btn al-btn-ghost" data-act="cancel-wait">取消</button>',
+    "</div>",
+    '<div class="al-pick-press-row" hidden>',
+    "  <span>按键</span>",
+    '  <input type="text" class="al-pick-press-input" placeholder="Enter / Tab / Ctrl+Enter" maxlength="40" />',
+    '  <span class="al-pick-presets">',
+    '    <button type="button" class="al-pick-preset" data-key="Enter">Enter</button>',
+    '    <button type="button" class="al-pick-preset" data-key="Tab">Tab</button>',
+    '    <button type="button" class="al-pick-preset" data-key="Escape">Esc</button>',
+    '    <button type="button" class="al-pick-preset" data-key="Ctrl+Enter">Ctrl+Enter</button>',
+    "  </span>",
+    '  <button type="button" class="al-btn al-btn-primary" data-act="add-press">添加</button>',
+    '  <button type="button" class="al-btn al-btn-ghost" data-act="cancel-press">取消</button>',
     "</div>",
     '<div class="al-pick-actions">',
     '  <button type="button" class="al-btn al-btn-primary" data-act="save">保存示教结果</button>',
@@ -452,7 +569,7 @@ function renderPicking() {
     '  <span class="al-pick-step">拾取元素</span>',
     "</div>",
     '<div class="al-pick-title">' + escapeHtml(label) + "</div>",
-    '<div class="al-pick-text">把鼠标移到页面上的目标元素上，点击它来选中。</div>',
+    '<div class="al-pick-text">把鼠标移到页面上的目标元素上单击选中；也可以悬停后按 <b>Alt+Shift+P</b> 直接拾取。拾取时页面上的点击会被拦截，不会触发控件动作。</div>',
     '<div class="al-pick-actions">',
     '  <button type="button" class="al-btn al-btn-ghost" data-act="cancel-pick">取消拾取</button>',
     "</div>",
@@ -469,6 +586,18 @@ function bindBarButtons() {
       event.preventDefault();
       event.stopPropagation();
       handleAction(button.getAttribute("data-act"), Number(button.getAttribute("data-index")));
+    });
+  });
+
+  state.bar.querySelectorAll(".al-pick-preset").forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const input = state.bar.querySelector(".al-pick-press-input");
+      if (input) {
+        input.value = button.getAttribute("data-key") || "";
+        input.focus();
+      }
     });
   });
 }
@@ -504,6 +633,36 @@ function handleAction(action, index) {
       if (input) {
         input.focus();
       }
+    }
+    return;
+  }
+  if (action === "press") {
+    const row = state.bar.querySelector(".al-pick-press-row");
+    if (row) {
+      row.hidden = false;
+      const input = row.querySelector(".al-pick-press-input");
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    }
+    return;
+  }
+  if (action === "add-press") {
+    const input = state.bar.querySelector(".al-pick-press-input");
+    const key = normalizeKeyCombo(input ? input.value : "");
+    if (!key) {
+      setStatus("请输入要发送的按键，例如 Enter、Tab 或 Ctrl+Enter。", true);
+      return;
+    }
+    state.steps.push({ action: "press", key: key });
+    render();
+    return;
+  }
+  if (action === "cancel-press") {
+    const row = state.bar.querySelector(".al-pick-press-row");
+    if (row) {
+      row.hidden = true;
     }
     return;
   }
