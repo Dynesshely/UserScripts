@@ -249,16 +249,54 @@ function waitForElement(selector, timeoutMs) {
 }
 
 /**
+ * 依据字段名取出填充值：username / password / custom:<id>
+ */
+function resolveFieldValue(field, credentials) {
+  const source = credentials || {};
+  if (field === "username") {
+    return source.username || "";
+  }
+  if (field === "password") {
+    return source.password || "";
+  }
+  const fields = Array.isArray(source.custom_fields) ? source.custom_fields : [];
+  const target = fields.find(function (item) {
+    return item && item.id === field.replace(/^custom:/, "");
+  });
+  return target && typeof target.value === "string" ? target.value : "";
+}
+
+/**
+ * 字段的可读名称，用于提示与日志
+ */
+function resolveFieldLabel(step, credentials) {
+  const field = step && typeof step.field === "string" ? step.field : "";
+  if (field === "username") {
+    return "用户名";
+  }
+  if (field === "password") {
+    return "密码";
+  }
+  const id = field.replace(/^custom:/, "");
+  const fields =
+    credentials && Array.isArray(credentials.custom_fields)
+      ? credentials.custom_fields
+      : [];
+  const target = fields.find(function (item) {
+    return item && item.id === id;
+  });
+  return target && target.label ? target.label : id || "自定义字段";
+}
+
+/**
  * 按顺序执行步骤。
  * @param {Array} steps 动作序列
- * @param {{username: string, password: string}} credentials 填充用的账号密码
+ * @param {{username: string, password: string, custom_fields: Array}} credentials 填充用的账号密码与自定义字段
  * @param {{onStep?: function(number, object), onError?: function(number, object, Error), stepTimeout?: number}} handlers
  */
 async function runSteps(steps, credentials, handlers) {
   const options = handlers || {};
   const stepTimeout = options.stepTimeout || 15000;
-  const username = credentials && credentials.username ? credentials.username : "";
-  const password = credentials && credentials.password ? credentials.password : "";
 
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
@@ -287,7 +325,7 @@ async function runSteps(steps, credentials, handlers) {
     }
 
     if (step.action === "fill") {
-      const value = step.field === "password" ? password : username;
+      const value = resolveFieldValue(step.field, credentials);
       if (step.simulate) {
         await simulateType(element, value);
       } else {
@@ -309,4 +347,6 @@ module.exports = {
   sendKeyCombo,
   fillElement,
   simulateType,
+  resolveFieldValue,
+  resolveFieldLabel,
 };

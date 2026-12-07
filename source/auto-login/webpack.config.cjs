@@ -13,7 +13,7 @@ module.exports = {
       headers: {
         name: "Auto Login",
         namespace: "http://scriptcat.org/",
-        version: "2026-11-29-3",
+        version: "2026-12-07-1",
         description: "Auto-login on configured sites with locally stored credentials",
         author: "Dynesshely",
         license: "MIT",

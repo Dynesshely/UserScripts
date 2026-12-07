@@ -140,6 +140,18 @@ const STYLE_TEXT = [
   ".al-pick-step-check { width: 14px; height: 14px; accent-color: #2563eb; cursor: pointer; }",
   ".al-pick-simulate { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: #64748b; cursor: pointer; }",
   ".al-pick-simulate input { width: 13px; height: 13px; accent-color: #2563eb; cursor: pointer; }",
+  ".al-custom-box { margin-top: 12px; padding: 10px 12px; border: 1px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; }",
+  ".al-custom-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }",
+  ".al-custom-hint { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: #94a3b8; }",
+  ".al-custom-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }",
+  ".al-custom-item { display: flex; align-items: center; gap: 6px; }",
+  ".al-custom-item .al-custom-label { flex: 0 0 33%; }",
+  ".al-custom-item .al-custom-value { flex: 1 1 auto; min-width: 0; }",
+  ".al-custom-secret { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11.5px; color: #64748b; cursor: pointer; }",
+  ".al-custom-secret input { width: 13px; height: 13px; accent-color: #2563eb; cursor: pointer; }",
+  ".al-custom-remove { width: 24px; height: 24px; flex: none; border: none; border-radius: 6px; background: transparent; color: #94a3b8; font-size: 15px; line-height: 1; cursor: pointer; }",
+  ".al-custom-remove:hover { background: #fee2e2; color: #dc2626; }",
+  ".al-btn-mini { height: 26px; padding: 0 10px; font-size: 12px; }",
   ".al-pick-step-op.is-run { color: #2563eb; }",
   ".al-pick-step-no { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #e0e7ff; color: #2563eb; font-size: 11px; font-weight: 700; flex: none; }",
   ".al-pick-step-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }",
@@ -277,6 +289,14 @@ function panelMarkup() {
     '        <button class="al-eye" type="button" aria-label="显示密码">显示</button>',
     "      </span>",
     "    </label>",
+    '    <div class="al-custom-box" data-field="custom_fields">',
+    '      <div class="al-custom-head">',
+    '        <span class="al-label">自定义表单项</span>',
+    '        <button class="al-btn al-btn-ghost al-btn-mini" id="al-custom-add" type="button">+ 添加表单项</button>',
+    "      </div>",
+    '      <p class="al-custom-hint">用于用户名/密码之外的输入项（如验证码、租户名、TOTP）。示教时可把它们绑定到页面输入框。</p>',
+    '      <ul class="al-custom-list" id="al-custom-list"></ul>',
+    "    </div>",
     '    <div class="al-row">',
     '      <label class="al-field al-field-half" data-field="site_type">',
     '        <span class="al-label">站点类型</span>',
@@ -345,6 +365,192 @@ function buildPanel() {
   return layerEl;
 }
 
+let customFieldsDraft = [];
+
+function slugifyFieldId(text) {
+  const base = String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return base ? base.slice(0, 24) : "field";
+}
+
+function nextFieldId(existing, label) {
+  const base = slugifyFieldId(label);
+  const used = Object.create(null);
+  existing.forEach(function (item) {
+    used[item.id] = true;
+  });
+  if (!used[base]) {
+    return base;
+  }
+  let index = 2;
+  while (used[base + "-" + index]) {
+    index++;
+  }
+  return base + "-" + index;
+}
+
+function renderCustomFields() {
+  const el = cachedElements();
+  if (!el.customList) {
+    return;
+  }
+
+  el.customList.innerHTML = customFieldsDraft
+    .map(function (field, index) {
+      return [
+        '<li class="al-custom-item" data-index="' + index + '">',
+        '  <input class="al-input al-custom-label" data-index="' + index + '" type="text" maxlength="40" placeholder="名称（如 验证码）" value="' + escapeAttr(field.label) + '" />',
+        '  <input class="al-input al-custom-value" data-index="' + index + '" type="' + (field.secret ? "password" : "text") + '" autocomplete="off" spellcheck="false" placeholder="值" value="' + escapeAttr(field.value) + '" />',
+        '  <label class="al-custom-secret" title="按密码形式输入"><input type="checkbox" class="al-custom-secret-check" data-index="' + index + '"' + (field.secret ? " checked" : "") + " /> 私密</label>",
+        '  <button class="al-custom-remove" type="button" data-act="remove-field" data-index="' + index + '" title="删除">×</button>',
+        "</li>",
+      ].join("");
+    })
+    .join("");
+
+  bindCustomFieldEvents();
+}
+
+function escapeAttr(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function bindCustomFieldEvents() {
+  const el = cachedElements();
+  if (!el.customList) {
+    return;
+  }
+
+  el.customList.querySelectorAll(".al-custom-label").forEach(function (input) {
+    input.addEventListener("input", function () {
+      const index = Number(input.getAttribute("data-index"));
+      const field = customFieldsDraft[index];
+      if (!field) {
+        return;
+      }
+      const previousId = field.id;
+      field.label = input.value.slice(0, 40);
+      // 同步 id（若用户尚未引用过该字段，仍可跟随名称变化）
+      if (field.autoId !== false) {
+        field.id = nextFieldId(
+          customFieldsDraft.filter(function (item) {
+            return item !== field;
+          }),
+          field.label || "field"
+        );
+      }
+      if (field.id !== previousId) {
+        rekeySteps(previousId, field.id);
+      }
+    });
+  });
+
+  el.customList.querySelectorAll(".al-custom-value").forEach(function (input) {
+    input.addEventListener("input", function () {
+      const index = Number(input.getAttribute("data-index"));
+      const field = customFieldsDraft[index];
+      if (field) {
+        field.value = input.value;
+      }
+      refreshSteps();
+    });
+  });
+
+  el.customList.querySelectorAll(".al-custom-secret-check").forEach(function (input) {
+    input.addEventListener("change", function () {
+      const index = Number(input.getAttribute("data-index"));
+      const field = customFieldsDraft[index];
+      const valueInput = el.customList.querySelector(
+        '.al-custom-value[data-index="' + index + '"]'
+      );
+      if (field) {
+        field.secret = input.checked;
+      }
+      if (valueInput) {
+        valueInput.type = input.checked ? "password" : "text";
+      }
+    });
+  });
+
+  el.customList.querySelectorAll('button[data-act="remove-field"]').forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const index = Number(button.getAttribute("data-index"));
+      const field = customFieldsDraft[index];
+      if (!field) {
+        return;
+      }
+      customFieldsDraft.splice(index, 1);
+      renderCustomFields();
+      refreshSteps();
+    });
+  });
+}
+
+function addCustomField() {
+  if (customFieldsDraft.length >= config.MAX_CUSTOM_FIELDS) {
+    showToast("最多 " + config.MAX_CUSTOM_FIELDS + " 个自定义表单项");
+    return;
+  }
+  const id = nextFieldId(customFieldsDraft, "field");
+  customFieldsDraft.push({ id: id, label: "", value: "", secret: false, autoId: true });
+  renderCustomFields();
+  const el = cachedElements();
+  const inputs = el.customList.querySelectorAll(".al-custom-label");
+  const last = inputs[inputs.length - 1];
+  if (last) {
+    last.focus();
+  }
+}
+
+/**
+ * 自定义字段 id 变化时，同步更新已保存示教步骤里对它的引用。
+ */
+function rekeySteps(previousId, nextId) {
+  if (!previousId || !nextId || previousId === nextId) {
+    return;
+  }
+  const store = config.loadCustomSite(currentHostname);
+  if (!store) {
+    return;
+  }
+  const oldField = "custom:" + previousId;
+  const newField = "custom:" + nextId;
+  let changed = false;
+  const steps = store.steps.map(function (step) {
+    if (step.action === "fill" && step.field === oldField) {
+      changed = true;
+      return Object.assign({}, step, { field: newField });
+    }
+    return step;
+  });
+  if (changed) {
+    config.saveCustomSite(currentHostname, { steps: steps, updatedAt: Date.now() });
+  }
+}
+
+function syncCustomFieldIds() {
+  customFieldsDraft.forEach(function (field, index) {
+    const previousId = field.id;
+    field.id = nextFieldId(
+      customFieldsDraft.filter(function (item, itemIndex) {
+        return itemIndex < index;
+      }),
+      field.label || "field"
+    );
+    if (field.id !== previousId) {
+      rekeySteps(previousId, field.id);
+    }
+  });
+}
+
 function cachedElements() {
   return {
     layer: layerEl,
@@ -358,6 +564,9 @@ function cachedElements() {
       layerEl.querySelectorAll("#al-site-type-menu .al-select-option")
     ),
     entrance: layerEl.querySelector("#al-entrance"),
+    customList: layerEl.querySelector("#al-custom-list"),
+    customAdd: layerEl.querySelector("#al-custom-add"),
+    customBox: layerEl.querySelector('[data-field="custom_fields"]'),
     enabled: layerEl.querySelector("#al-enabled"),
     terms: layerEl.querySelector("#al-terms"),
     eye: layerEl.querySelector(".al-eye"),
@@ -519,6 +728,14 @@ function bindPanelEvents() {
 
   el.tour.addEventListener("click", startInstruct);
 
+  if (el.customAdd) {
+    el.customAdd.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      addCustomField();
+    });
+  }
+
   el.clear.addEventListener("click", () => {
     const next = config.clearConfig(currentHostname);
     showToast("已清除该站点的配置");
@@ -540,9 +757,17 @@ function setInvalid(fieldName, invalid) {
 
 function currentDraft() {
   const el = cachedElements();
+  syncCustomFieldIds();
   return {
     username: el.username.value.trim(),
     password: el.password.value,
+    custom_fields: customFieldsDraft.map(function (field) {
+      return {
+        id: field.id,
+        label: field.label || field.id,
+        value: field.value,
+      };
+    }),
     site_type: el.siteType.getAttribute("data-value") || selectedSiteType,
     site_enabled: el.enabled.checked,
     site_entrance: el.entrance.value.trim(),
@@ -556,8 +781,11 @@ function refreshSteps() {
 
   const hasUsername =
     draft.username !== "" && draft.username !== config.FIELD_DEFAULTS.username;
+  const hasCustomValue = (customFieldsDraft || []).some(function (field) {
+    return field.value !== "";
+  });
   const done = [
-    hasUsername || draft.password !== "",
+    hasUsername || draft.password !== "" || hasCustomValue,
     draft.site_type !== "",
     draft.terms_accepted,
     false,
@@ -588,7 +816,7 @@ function refreshSteps() {
   });
 
   const hints = [
-    "第 1 步：填写该站点的用户名和/或密码（某些站点只需要其中一项），保存后会保存在本机。",
+    "第 1 步：填写该站点的用户名和/或密码，也可以只填自定义表单项；保存后都会保存在本机。",
     "第 2 步：确认站点类型，脚本会按对应站点的登录表单选择器自动填充。",
     "第 3 步：勾选同意说明，账号密码只会保存在本机浏览器存储中。",
     "第 4 步：点击「保存配置」，配置完成后即可自动登录。",
@@ -629,10 +857,15 @@ function savePanel() {
     draft.username !== "" && draft.username !== config.FIELD_DEFAULTS.username;
   const hasPassword = draft.password !== "";
 
+  syncCustomFieldIds();
+  const hasCustomValue = customFieldsDraft.some(function (field) {
+    return field.value !== "";
+  });
+
   setInvalid("username", !hasUsername);
   setInvalid("password", !hasPassword);
 
-  if (!hasUsername && !hasPassword) {
+  if (!hasUsername && !hasPassword && !hasCustomValue) {
     hasError = true;
   }
 
@@ -683,7 +916,10 @@ function applyConfigToPanel(cfg) {
 
   const configured = Boolean(
     (cfg.username && cfg.username !== config.FIELD_DEFAULTS.username) ||
-      cfg.password
+      cfg.password ||
+      (cfg.custom_fields || []).some(function (field) {
+        return field.value !== "";
+      })
   );
   // 首次配置时默认勾选启用，避免用户填完账号却忘记打开开关
   el.enabled.checked = Boolean(cfg.site_enabled) || !configured;
@@ -691,6 +927,18 @@ function applyConfigToPanel(cfg) {
   el.password.type = "password";
   el.eye.textContent = "显示";
   el.save.textContent = "保存配置";
+
+  customFieldsDraft = (cfg.custom_fields || []).map(function (field) {
+    return {
+      id: field.id,
+      label: field.label === field.id ? "" : field.label,
+      value: field.value,
+      secret: false,
+      autoId: false,
+    };
+  });
+  renderCustomFields();
+
   refreshSteps();
 }
 
@@ -739,7 +987,11 @@ function closePanel() {
 function updateFabVisibility(cfg) {
   const hasUsername =
     Boolean(cfg.username) && cfg.username !== config.FIELD_DEFAULTS.username;
-  const incomplete = !cfg.terms_accepted || (!hasUsername && !cfg.password);
+  const hasCustomValue = (cfg.custom_fields || []).some(function (field) {
+    return field.value !== "";
+  });
+  const incomplete =
+    !cfg.terms_accepted || (!hasUsername && !cfg.password && !hasCustomValue);
 
   if (!incomplete) {
     if (fabEl) {
@@ -793,7 +1045,13 @@ function startInstruct() {
     credentials: {
       username: el.username ? el.username.value.trim() : "",
       password: el.password ? el.password.value : "",
+      custom_fields: customFieldsDraft.map(function (field) {
+        return { id: field.id, label: field.label || field.id, value: field.value };
+      }),
     },
+    customFields: customFieldsDraft.map(function (field) {
+      return { id: field.id, label: field.label || field.id };
+    }),
     onDone: function () {
       if (layerEl) {
         layerEl.hidden = false;

@@ -234,17 +234,14 @@ function autoLoginCustom(cfg) {
     }
 
     if (step.action === "fill") {
-      const value = step.field === "username" ? cfg.username : cfg.password;
+      const value = runner.resolveFieldValue(step.field, cfg);
+      const label = runner.resolveFieldLabel(step, cfg);
       if (step.simulate) {
         await runner.simulateType(element, value);
-        console.log(
-          "✅ 已模拟输入" + (step.field === "username" ? "用户名" : "密码")
-        );
+        console.log("✅ 已模拟输入" + label);
       } else {
         runner.fillElement(element, value);
-        console.log(
-          "✅ 已填充" + (step.field === "username" ? "用户名" : "密码")
-        );
+        console.log("✅ 已填充" + label);
       }
     } else {
       clickElement(element);
@@ -441,7 +438,10 @@ function bootstrap() {
   const hasUsername =
     Boolean(current.username) &&
     current.username !== config.FIELD_DEFAULTS.username;
-  if (!hasUsername && !current.password) {
+  const hasCustomValue = (current.custom_fields || []).some(function (item) {
+    return item.value !== "";
+  });
+  if (!hasUsername && !current.password && !hasCustomValue) {
     console.log("🟡 尚未配置账号，点击页面右下角按钮或菜单项进行设置");
     return;
   }

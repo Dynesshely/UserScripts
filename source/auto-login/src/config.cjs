@@ -26,6 +26,48 @@ const FIELD_DEFAULTS = {
   site_entrance: "",
 };
 
+const MAX_CUSTOM_FIELDS = 20;
+
+/**
+ * 规范化自定义表单项：id 用于示教步骤引用，label 用于界面展示，value 为填充内容。
+ */
+function normalizeCustomFields(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const seen = Object.create(null);
+  const fields = [];
+
+  raw.forEach(function (item) {
+    if (!item || typeof item !== "object") {
+      return;
+    }
+    if (fields.length >= MAX_CUSTOM_FIELDS) {
+      return;
+    }
+
+    let id = typeof item.id === "string" ? item.id.trim() : "";
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) {
+      return;
+    }
+    if (seen[id]) {
+      return;
+    }
+
+    const label =
+      typeof item.label === "string" && item.label.trim() !== ""
+        ? item.label.trim().slice(0, 40)
+        : id;
+    const value = typeof item.value === "string" ? item.value : "";
+
+    seen[id] = true;
+    fields.push({ id: id, label: label, value: value });
+  });
+
+  return fields;
+}
+
 const TERMS_TEXT =
   "我已知晓：账号密码仅保存在本机浏览器存储中，不会上传到任何服务器；" +
   "脚本会在匹配的登录页面自动填充并提交表单。";
@@ -70,6 +112,10 @@ function gmSet(key, value) {
   return false;
 }
 
+function customFieldKey(id) {
+  return "custom:" + id;
+}
+
 function parseStored(raw) {
   if (raw === null || raw === undefined || raw === "") {
     return null;
@@ -103,8 +149,15 @@ function normalize(stored) {
   const entrance =
     typeof source.site_entrance === "string" ? source.site_entrance : "";
 
+  const customFields = normalizeCustomFields(source.custom_fields);
+
   const hasUsername = username !== "" && username !== FIELD_DEFAULTS.username;
-  const configured = hasUsername || password !== "";
+  const configured =
+    hasUsername ||
+    password !== "" ||
+    customFields.some(function (item) {
+      return item.value !== "";
+    });
   const enabled =
     typeof source.site_enabled === "boolean"
       ? source.site_enabled
@@ -121,6 +174,7 @@ function normalize(stored) {
   return {
     username,
     password,
+    custom_fields: customFields,
     site_type: siteType,
     site_enabled: enabled,
     site_entrance: entrance,
@@ -186,10 +240,16 @@ function normalizeCustomSite(store) {
     }
 
     const label = typeof item.label === "string" ? item.label.slice(0, 120) : "";
-    if (item.action === "fill" && (item.field === "username" || item.field === "password")) {
+    const field = typeof item.field === "string" ? item.field : "";
+    const validField =
+      field === "username" ||
+      field === "password" ||
+      /^custom:[a-z0-9][a-z0-9_-]{0,31}$/.test(field);
+
+    if (item.action === "fill" && validField) {
       steps.push({
         action: "fill",
-        field: item.field,
+        field: field,
         selector: selector,
         label: label,
         simulate: item.simulate === true,
@@ -241,6 +301,10 @@ module.exports = {
   ACTIONS,
   storageKey,
   customSiteKey,
+  MAX_CUSTOM_FIELDS,
+  normalize,
+  normalizeCustomFields,
+  customFieldKey,
   loadConfig,
   saveConfig,
   clearConfig,

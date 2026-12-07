@@ -227,12 +227,22 @@ function stepText(step) {
   if (step.action === "press") {
     return "发送按键 · " + step.key;
   }
-  const base =
-    step.action === "fill"
-      ? step.field === "username"
-        ? "填入用户名"
-        : "填入密码"
-      : "点击控件";
+  let base = "点击控件";
+  if (step.action === "fill") {
+    if (step.field === "username") {
+      base = "填入用户名";
+    } else if (step.field === "password") {
+      base = "填入密码";
+    } else {
+      const id = String(step.field || "").replace(/^custom:/, "");
+      const field = (state && state.customFields ? state.customFields : []).find(
+        function (item) {
+          return item.id === id;
+        }
+      );
+      base = "填入 " + (field && field.label ? field.label : id);
+    }
+  }
   const suffix = step.action === "fill" && step.simulate ? "（模拟输入）" : "";
   return (step.label ? base + " · " + step.label : base) + suffix;
 }
@@ -257,6 +267,7 @@ function startPicker(options) {
     }),
     selectedSteps: new Set(),
     credentials: options.credentials || {},
+  customFields: Array.isArray(options.customFields) ? options.customFields : [],
     running: false,
     executingIndex: -1,
     waitSeconds: 1,
@@ -490,6 +501,14 @@ function pickElement(element) {
       label: label,
       simulate: false,
     });
+  } else if (actionKey && actionKey.indexOf("fill:custom:") === 0) {
+    state.steps.push({
+      action: "fill",
+      field: actionKey.slice("fill:".length),
+      selector: selector,
+      label: label,
+      simulate: false,
+    });
   } else {
     state.steps.push({ action: "click", selector: selector, label: label });
   }
@@ -508,20 +527,28 @@ function setStatus(message, isError) {
 }
 
 function credentialError(steps) {
-  const needUsername = steps.some(function (step) {
-    return step.action === "fill" && step.field === "username";
-  });
-  const needPassword = steps.some(function (step) {
-    return step.action === "fill" && step.field === "password";
-  });
   const credentials = state.credentials || {};
-  if (needUsername && !credentials.username) {
-    return "执行前请先在配置面板填写用户名。";
+  const missing = [];
+
+  steps.forEach(function (step) {
+    if (step.action !== "fill") {
+      return;
+    }
+    const label = runner.resolveFieldLabel(step, credentials);
+    const value = runner.resolveFieldValue(step.field, credentials);
+    if (!value) {
+      missing.push(label);
+    }
+  });
+
+  if (!missing.length) {
+    return "";
   }
-  if (needPassword && !credentials.password) {
-    return "执行前请先在配置面板填写密码。";
-  }
-  return "";
+
+  const unique = missing.filter(function (item, index) {
+    return missing.indexOf(item) === index;
+  });
+  return "执行前请先在配置面板填写：" + unique.join("、") + "。";
 }
 
 function updateRunningStatus() {
@@ -649,6 +676,17 @@ function renderEditor() {
     '<div class="al-pick-actions">',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-username">填入用户名</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-password">填入密码</button>',
+    state.customFields
+      .map(function (field, index) {
+        return (
+          '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-custom" data-custom-index="' +
+          index +
+          '">填入 ' +
+          escapeHtml(field.label || field.id) +
+          "</button>"
+        );
+      })
+      .join(""),
     '  <button type="button" class="al-btn al-btn-secondary" data-act="pick-click">点击控件</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="press">发送按键</button>',
     '  <button type="button" class="al-btn al-btn-secondary" data-act="wait">等待</button>',
@@ -686,7 +724,11 @@ function renderEditor() {
 
 function renderPicking() {
   const actionKey = state.pickingAction;
-  const label = ACTION_DEFS[actionKey] ? ACTION_DEFS[actionKey].label : "选择元素";
+  let label = ACTION_DEFS[actionKey] ? ACTION_DEFS[actionKey].label : "选择元素";
+  if (actionKey && actionKey.indexOf("fill:custom:") === 0) {
+    const field = state.pickingCustomField;
+    label = "填入 " + (field && field.label ? field.label : actionKey.slice(12));
+  }
 
   state.bar.innerHTML = [
     '<div class="al-pick-head">',
@@ -710,7 +752,11 @@ function bindBarButtons() {
     button.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
-      handleAction(button.getAttribute("data-act"), Number(button.getAttribute("data-index")));
+      handleAction(
+        button.getAttribute("data-act"),
+        Number(button.getAttribute("data-index")),
+        button
+      );
     });
   });
 
@@ -757,7 +803,7 @@ function bindBarButtons() {
   });
 }
 
-function handleAction(action, index) {
+function handleAction(action, index, button) {
   if (!state) {
     return;
   }
@@ -771,6 +817,21 @@ function handleAction(action, index) {
   if (action === "pick-password") {
     state.mode = "picking";
     state.pickingAction = "fill:password";
+    render();
+    return;
+  }
+  if (action === "pick-custom") {
+    const fieldIndex = Number(
+      button ? button.getAttribute("data-custom-index") : NaN
+    );
+    const field = state.customFields[fieldIndex];
+    if (!field) {
+      setStatus("该自定义表单项不存在，请回到配置面板检查。", true);
+      return;
+    }
+    state.pickingAction = "fill:custom:" + field.id;
+    state.pickingCustomField = field;
+    state.mode = "picking";
     render();
     return;
   }
